@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Whiteboard PRO FINAL FIX</title>
+
+<!-- 🔥 PWA ADDED -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#111111">
+
+<style>
+body {
+    margin:0;
+    height:100vh;
+    overflow:hidden;
+    font-family:sans-serif;
+    background:#f2f2f2;
+}
+
+/* 🔥 LAYOUT REAL (CLAVE DEL FIX) */
+#app {
+    display:flex;
+    width:100vw;
+    height:100vh;
+}
+
+/* SIDEBAR */
+#sidebar {
+    width:220px;
+    background:#111;
+    color:white;
+    padding:10px;
+    overflow:auto;
+    flex-shrink:0;
+}
+
+.page {
+    padding:6px;
+    margin:5px 0;
+    background:#333;
+    cursor:pointer;
+    border-radius:6px;
+}
+.page.active { background:#0078d4; }
+
+/* ZONA CANVAS */
+#container {
+    flex:1;
+    position:relative;
+    background:white;
+    overflow:hidden;
+}
+
+canvas {
+    position:absolute;
+    top:0;
+    left:0;
+}
+
+/* TOOLBAR */
+#toolbar {
+    position:fixed;
+    bottom:20px;
+    left:50%;
+    transform:translateX(-50%);
+    background:white;
+    padding:10px;
+    border-radius:20px;
+    display:flex;
+    gap:10px;
+    z-index:1000;
+}
+</style>
+</head>
+
+<body>
+
+<div id="app">
+
+    <div id="sidebar"></div>
+
+    <div id="container">
+        <canvas id="gridCanvas"></canvas>
+        <canvas id="drawCanvas"></canvas>
+    </div>
+
+</div>
+
+<div id="toolbar">
+    <button onclick="setTool('draw')">✏️</button>
+    <button onclick="setTool('erase')">🧽</button>
+    <button onclick="setTool('pan')">✋</button>
+
+    <input type="color" id="colorPicker">
+    <input type="range" id="sizeSlider" min="1" max="50" value="3">
+
+    <button onclick="toggleGrid()">#</button>
+    <button onclick="addPage()">📄+</button>
+    <button onclick="addFolder()">📂+</button>
+</div>
+
+<script>
+const gridCanvas = document.getElementById("gridCanvas");
+const drawCanvas = document.getElementById("drawCanvas");
+
+const gtx = gridCanvas.getContext("2d");
+const ctx = drawCanvas.getContext("2d");
+
+let zoom = 1;
+let offsetX = 0;
+let offsetY = 0;
+
+let tool="draw";
+let color="#000";
+let size=3;
+let grid=true;
+
+let folders=[{name:"Carpeta 1", pages:[[]]}];
+let currentFolder=0;
+let currentPage=0;
+
+let drawing=false;
+let currentStroke=null;
+
+// ---------- RESIZE ----------
+function resize(){
+    const container = document.getElementById("container");
+
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+
+    gridCanvas.width = drawCanvas.width = w;
+    gridCanvas.height = drawCanvas.height = h;
+
+    drawGrid();
+    redraw();
+}
+window.onresize = resize;
+resize();
+
+// ---------- GRID ----------
+function drawGrid(){
+    gtx.setTransform(1,0,0,1,0,0);
+    gtx.clearRect(0,0,gridCanvas.width,gridCanvas.height);
+
+    if(!grid) return;
+
+    gtx.setTransform(zoom,0,0,zoom,offsetX,offsetY);
+
+    const step=50;
+
+    const startX=-offsetX/zoom;
+    const startY=-offsetY/zoom;
+    const endX=startX+gridCanvas.width/zoom;
+    const endY=startY+gridCanvas.height/zoom;
+
+    gtx.beginPath();
+    gtx.strokeStyle="rgba(180,180,180,0.35)";
+    gtx.lineWidth=1;
+
+    for(let x=Math.floor(startX/step)*step;x<endX;x+=step){
+        gtx.moveTo(x,startY);
+        gtx.lineTo(x,endY);
+    }
+
+    for(let y=Math.floor(startY/step)*step;y<endY;y+=step){
+        gtx.moveTo(startX,y);
+        gtx.lineTo(endX,y);
+    }
+
+    gtx.stroke();
+}
+
+// ---------- DRAW ----------
+function redraw(){
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.clearRect(0,0,drawCanvas.width,drawCanvas.height);
+
+    ctx.setTransform(zoom,0,0,zoom,offsetX,offsetY);
+
+    let strokes = folders[currentFolder].pages[currentPage];
+
+    strokes.forEach(s=>{
+        ctx.beginPath();
+
+        if(s.erase){
+            ctx.globalCompositeOperation="destination-out";
+        } else {
+            ctx.globalCompositeOperation="source-over";
+            ctx.strokeStyle=s.color;
+        }
+
+        ctx.lineWidth=s.size;
+
+        ctx.moveTo(s.points[0].x,s.points[0].y);
+
+        for(let i=1;i<s.points.length;i++){
+            ctx.lineTo(s.points[i].x,s.points[i].y);
+        }
+
+        ctx.stroke();
+    });
+
+    ctx.globalCompositeOperation="source-over";
+}
+
+// ---------- INPUT ----------
+function getPos(e){
+    const r = drawCanvas.getBoundingClientRect();
+
+    return {
+        x:(e.clientX - r.left - offsetX) / zoom,
+        y:(e.clientY - r.top - offsetY) / zoom
+    };
+}
+
+// ---------- MOUSE ----------
+drawCanvas.onmousedown=e=>{
+    drawing=true;
+
+    if(tool==="draw"||tool==="erase"){
+        const p=getPos(e);
+
+        currentStroke={
+            color,
+            size: tool==="erase"?25:size,
+            erase: tool==="erase",
+            points:[p]
+        };
+
+        folders[currentFolder].pages[currentPage].push(currentStroke);
+    }
+
+    drawCanvas.startX=e.clientX;
+    drawCanvas.startY=e.clientY;
+};
+
+drawCanvas.onmousemove=e=>{
+    if(!drawing) return;
+
+    if(tool==="pan"){
+        offsetX += e.clientX - drawCanvas.startX;
+        offsetY += e.clientY - drawCanvas.startY;
+
+        drawCanvas.startX=e.clientX;
+        drawCanvas.startY=e.clientY;
+
+        drawGrid();
+        redraw();
+        return;
+    }
+
+    const p=getPos(e);
+    currentStroke.points.push(p);
+    redraw();
+};
+
+window.onmouseup=()=>drawing=false;
+
+// ---------- ZOOM ----------
+drawCanvas.onwheel=e=>{
+    e.preventDefault();
+
+    const scale=e.deltaY>0?0.9:1.1;
+
+    const rect=drawCanvas.getBoundingClientRect();
+
+    const mx=e.clientX - rect.left;
+    const my=e.clientY - rect.top;
+
+    offsetX = mx - (mx - offsetX) * scale;
+    offsetY = my - (my - offsetY) * scale;
+
+    zoom *= scale;
+
+    drawGrid();
+    redraw();
+};
+
+// ---------- UI ----------
+function setTool(t){ tool=t; }
+function toggleGrid(){ grid=!grid; drawGrid(); }
+
+document.getElementById("colorPicker").oninput=e=>color=e.target.value;
+document.getElementById("sizeSlider").oninput=e=>size=e.target.value;
+
+// ---------- PAGES ----------
+function addPage(){
+    folders[currentFolder].pages.push([]);
+    currentPage = folders[currentFolder].pages.length - 1;
+    redraw();
+    renderSidebar();
+}
+
+// ---------- FOLDERS ----------
+function addFolder(){
+    const name=prompt("Nombre carpeta:");
+    if(!name) return;
+
+    folders.push({name, pages:[[]]});
+    currentFolder=folders.length-1;
+    currentPage=0;
+
+    redraw();
+    renderSidebar();
+}
+
+// ---------- SIDEBAR ----------
+function renderSidebar(){
+    const sidebar=document.getElementById("sidebar");
+    sidebar.innerHTML="";
+
+    folders.forEach((f,fi)=>{
+
+        const title=document.createElement("div");
+        title.innerHTML="📁 "+f.name;
+        title.style.margin="10px 0 5px 0";
+        sidebar.appendChild(title);
+
+        f.pages.forEach((p,pi)=>{
+
+            const div=document.createElement("div");
+            div.className="page"+(fi===currentFolder && pi===currentPage?" active":"");
+
+            div.innerHTML="📄 Página "+(pi+1);
+
+            div.onclick=()=>{
+                currentFolder=fi;
+                currentPage=pi;
+                redraw();
+                renderSidebar();
+            };
+
+            sidebar.appendChild(div);
+        });
+    });
+}
+
+// ---------- TOUCH ----------
+function getTouchPos(e){
+    const t = e.touches[0];
+    const r = drawCanvas.getBoundingClientRect();
+
+    return {
+        x:(t.clientX - r.left - offsetX) / zoom,
+        y:(t.clientY - r.top - offsetY) / zoom
+    };
+}
+
+drawCanvas.addEventListener("touchstart", e=>{
+    e.preventDefault();
+    drawing=true;
+
+    if(tool==="draw"||tool==="erase"){
+        const p=getTouchPos(e);
+
+        currentStroke={
+            color,
+            size: tool==="erase"?25:size,
+            erase: tool==="erase",
+            points:[p]
+        };
+
+        folders[currentFolder].pages[currentPage].push(currentStroke);
+    }
+
+    const t=e.touches[0];
+    drawCanvas.startX=t.clientX;
+    drawCanvas.startY=t.clientY;
+});
+
+drawCanvas.addEventListener("touchmove", e=>{
+    e.preventDefault();
+    if(!drawing) return;
+
+    if(tool==="pan"){
+        const t=e.touches[0];
+
+        offsetX += t.clientX - drawCanvas.startX;
+        offsetY += t.clientY - drawCanvas.startY;
+
+        drawCanvas.startX=t.clientX;
+        drawCanvas.startY=t.clientY;
+
+        drawGrid();
+        redraw();
+        return;
+    }
+
+    const p=getTouchPos(e);
+    currentStroke.points.push(p);
+    redraw();
+});
+
+window.addEventListener("touchend", ()=>drawing=false);
+
+// ---------- PWA SERVICE WORKER ----------
+if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("service-worker.js");
+}
+
+// INIT
+drawGrid();
+redraw();
+renderSidebar();
+</script>
+
+</body>
+</html>
