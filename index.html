@@ -4,7 +4,6 @@
 <meta charset="UTF-8">
 <title>Whiteboard PRO FINAL FIX</title>
 
-<!-- 🔥 PWA ADDED -->
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#111111">
 
@@ -57,7 +56,7 @@ canvas {
     left:0;
 }
 
-/* TOOLBAR */
+/* TOOLBAR - Editado para que quepan los botones nuevos sin romperse */
 #toolbar {
     position:fixed;
     bottom:20px;
@@ -67,8 +66,11 @@ canvas {
     padding:10px;
     border-radius:20px;
     display:flex;
-    gap:10px;
+    gap:8px;
     z-index:1000;
+    flex-wrap: wrap; /* Añadido para que no se salga de la pantalla en móviles */
+    justify-content: center;
+    max-width: 95vw;
 }
 </style>
 </head>
@@ -90,9 +92,18 @@ canvas {
     <button onclick="setTool('draw')">✏️</button>
     <button onclick="setTool('erase')">🧽</button>
     <button onclick="setTool('pan')">✋</button>
+    
+    <button onclick="setTool('regla')" title="Regla">📏</button>
+    <button onclick="setTool('compas')" title="Compás">⭕</button>
+    <button onclick="setTool('escuadra')" title="Escuadra">📐</button>
+    <button onclick="setTool('cartabon')" title="Cartabón">🔺</button>
 
     <input type="color" id="colorPicker">
     <input type="range" id="sizeSlider" min="1" max="50" value="3">
+
+    <button onclick="applyZoomBtn(0.9)">🔍-</button>
+    <button onclick="applyZoomBtn(1.1)">🔍+</button>
+    <button onclick="saveData()">💾</button>
 
     <button onclick="toggleGrid()">#</button>
     <button onclick="addPage()">📄+</button>
@@ -121,6 +132,29 @@ let currentPage=0;
 
 let drawing=false;
 let currentStroke=null;
+
+// ---------- NUEVO: GUARDAR Y CARGAR DATOS ----------
+function saveData() {
+    localStorage.setItem("pizarra_pwa_data", JSON.stringify(folders));
+    alert("¡Pizarra guardada! Al recargar la página seguirá todo aquí.");
+}
+
+function loadData() {
+    const saved = localStorage.getItem("pizarra_pwa_data");
+    if(saved) {
+        folders = JSON.parse(saved);
+    }
+}
+
+// ---------- NUEVO: ZOOM CON BOTONES ----------
+function applyZoomBtn(scale){
+    const center = { x: drawCanvas.width / 2, y: drawCanvas.height / 2 };
+    offsetX = center.x - (center.x - offsetX) * scale;
+    offsetY = center.y - (center.y - offsetY) * scale;
+    zoom *= scale;
+    drawGrid();
+    redraw();
+}
 
 // ---------- RESIZE ----------
 function resize(){
@@ -192,10 +226,34 @@ function redraw(){
 
         ctx.lineWidth=s.size;
 
-        ctx.moveTo(s.points[0].x,s.points[0].y);
-
-        for(let i=1;i<s.points.length;i++){
-            ctx.lineTo(s.points[i].x,s.points[i].y);
+        // NUEVO: Lógica para renderizar herramientas de geometría
+        if (s.type === "regla" && s.points.length > 1) {
+            ctx.moveTo(s.points[0].x, s.points[0].y);
+            ctx.lineTo(s.points[1].x, s.points[1].y);
+        } else if (s.type === "compas" && s.points.length > 1) {
+            let dx = s.points[1].x - s.points[0].x;
+            let dy = s.points[1].y - s.points[0].y;
+            let radius = Math.sqrt(dx*dx + dy*dy);
+            ctx.arc(s.points[0].x, s.points[0].y, radius, 0, Math.PI * 2);
+        } else if (s.type === "escuadra" && s.points.length > 1) {
+            let dx = s.points[1].x - s.points[0].x;
+            ctx.moveTo(s.points[0].x, s.points[0].y);
+            ctx.lineTo(s.points[0].x + dx, s.points[0].y);
+            ctx.lineTo(s.points[0].x, s.points[0].y - dx);
+            ctx.closePath();
+        } else if (s.type === "cartabon" && s.points.length > 1) {
+            let dx = s.points[1].x - s.points[0].x;
+            let dy = dx * Math.sqrt(3);
+            ctx.moveTo(s.points[0].x, s.points[0].y);
+            ctx.lineTo(s.points[0].x + dx, s.points[0].y);
+            ctx.lineTo(s.points[0].x, s.points[0].y - dy);
+            ctx.closePath();
+        } else {
+            // Dibujo Normal original
+            ctx.moveTo(s.points[0].x, s.points[0].y);
+            for(let i=1;i<s.points.length;i++){
+                ctx.lineTo(s.points[i].x, s.points[i].y);
+            }
         }
 
         ctx.stroke();
@@ -218,10 +276,11 @@ function getPos(e){
 drawCanvas.onmousedown=e=>{
     drawing=true;
 
-    if(tool==="draw"||tool==="erase"){
+    if(tool !== "pan"){ // Cubre draw, erase, y todas las herramientas de geometría
         const p=getPos(e);
 
         currentStroke={
+            type: tool, // NUEVO: Guardamos qué herramienta creó el trazo
             color,
             size: tool==="erase"?25:size,
             erase: tool==="erase",
@@ -251,7 +310,14 @@ drawCanvas.onmousemove=e=>{
     }
 
     const p=getPos(e);
-    currentStroke.points.push(p);
+    
+    // NUEVO: Si es lápiz/goma añadimos puntos infinitos. Si es geometría, solo actualizamos el segundo punto
+    if (tool === "draw" || tool === "erase") {
+        currentStroke.points.push(p);
+    } else {
+        currentStroke.points[1] = p; 
+    }
+    
     redraw();
 };
 
@@ -351,10 +417,11 @@ drawCanvas.addEventListener("touchstart", e=>{
     e.preventDefault();
     drawing=true;
 
-    if(tool==="draw"||tool==="erase"){
+    if(tool !== "pan"){
         const p=getTouchPos(e);
 
         currentStroke={
+            type: tool, // NUEVO: Guardar herramienta en táctil
             color,
             size: tool==="erase"?25:size,
             erase: tool==="erase",
@@ -388,7 +455,14 @@ drawCanvas.addEventListener("touchmove", e=>{
     }
 
     const p=getTouchPos(e);
-    currentStroke.points.push(p);
+    
+    // NUEVO: Comportamiento táctil de lápiz vs geometría
+    if (tool === "draw" || tool === "erase") {
+        currentStroke.points.push(p);
+    } else {
+        currentStroke.points[1] = p;
+    }
+    
     redraw();
 });
 
@@ -400,6 +474,7 @@ if ("serviceWorker" in navigator) {
 }
 
 // INIT
+loadData(); // Cargar si hay algo guardado
 drawGrid();
 redraw();
 renderSidebar();
